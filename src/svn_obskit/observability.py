@@ -2,9 +2,10 @@ import logging
 from typing import Self
 
 from svn_obskit import runtime
-from svn_obskit.core.config import ObservabilityConfig
+from svn_obskit.core.config import ObservabilityConfig, parse_headers
 from svn_obskit.core.identity import ServiceIdentity
 from svn_obskit.logging.logger import configure_logging
+from svn_obskit.logging.otlp import OtlpLogs
 from svn_obskit.metrics.collectors import RuntimeCollector
 from svn_obskit.metrics.registry import PROMETHEUS_AVAILABLE, Metrics
 from svn_obskit.registry import Registry
@@ -31,10 +32,13 @@ class Observability:
         config: ObservabilityConfig | None = None,
         *,
         span_processor=None,
+        log_exporter=None,
         **overrides,
     ) -> None:
         self._span_processor = span_processor  # tests and custom backends: receives finished spans
+        self._log_exporter = log_exporter  # tests and custom backends: receives log records
         self.tracing: Tracing | None = None
+        self.logs: OtlpLogs | None = None  # OTLP log export; None unless enabled
         self.metrics: Metrics | None = None
         self.config = config or ObservabilityConfig.from_env(service_name, **overrides)
         self.identity = ServiceIdentity.from_config(self.config)
@@ -68,12 +72,22 @@ class Observability:
             )
             self._heartbeat.start()
             self.registry = Registry(self._platform, self._heartbeat, self.identity)
+        otlp_headers = parse_headers(cfg.otlp_headers)
         self.tracing = Tracing.configure(
             self.identity,
             endpoint=cfg.otlp_endpoint,
             sample_ratio=cfg.trace_sample_ratio,
             processor=self._span_processor,
+            headers=otlp_headers,
         )
+        if cfg.otlp_logs or self._log_exporter is not None:
+            self.logs = OtlpLogs.configure(
+                self.identity,
+                endpoint=cfg.otlp_endpoint if cfg.otlp_logs else None,
+                headers=otlp_headers,
+                exporter=self._log_exporter,
+                level=cfg.log_level,
+            )
         if cfg.metrics_enabled and PROMETHEUS_AVAILABLE:
             self.metrics = Metrics(self.identity)
             self.metrics.add_collector(
@@ -178,6 +192,9 @@ class Observability:
             self._transport.close()
         if self.tracing:
             self.tracing.shutdown()  # flushes spans still waiting in the exporter
+        if self.logs:
+            self.logs.shutdown()  # flushes log records still waiting in the exporter
+            self.logs = None
         if isinstance(self._buffer, SqliteOutbox):
             self._buffer.close()
 

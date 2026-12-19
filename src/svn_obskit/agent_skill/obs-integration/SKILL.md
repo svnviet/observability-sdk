@@ -90,7 +90,8 @@ If something fits none of these, it probably does not belong in observability.
 1. **Config (env, never hard-coded; add to `.env.example`):** `OBSKIT_PLATFORM_URL`, `OBSKIT_API_KEY`,
    `OBSKIT_ENVIRONMENT`, `OBSKIT_SERVICE_VERSION`, **`OBSKIT_INSTANCE_ID` (fixed per process/pod)**,
    `OBSKIT_HEALTH_URL` (if the service has a health route the platform can reach; absolute `http://`/`https://` only, else registration is rejected),
-   optionally `OBSKIT_OUTBOX_PATH` (durable), `OBSKIT_OTLP_ENDPOINT`, `OBSKIT_METRICS_PORT`.
+   optionally `OBSKIT_OUTBOX_PATH` (durable), `OBSKIT_OTLP_ENDPOINT` (+ `OTEL_EXPORTER_OTLP_HEADERS` for auth,
+   `OTEL_LOGS_EXPORTER=otlp` to ship logs too), `OBSKIT_METRICS_PORT`.
    Without `OBSKIT_PLATFORM_URL` the SDK buffers but never delivers — it logs a warning, nothing else.
 2. **Init once per process** (web app: FastAPI lifespan; worker script: `main()`); `shutdown()` on exit so a planned stop is not seen as a crash.
 3. **HTTP services:** add `ObservabilityMiddleware`; mount `/metrics`; keep a `/health` route (OBS probes it).

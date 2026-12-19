@@ -29,6 +29,25 @@ except ImportError:  # pragma: no cover - exercised only without the optional ex
 SPAN_KINDS = {"internal", "server", "client", "producer", "consumer"}
 
 
+def build_resource(identity: ServiceIdentity) -> "Resource":
+    """The resource shared by this process's spans and log records.
+
+    Only per-process values belong here: they become the backend's index labels (service_name, instance_id,
+    environment in Loki). Per-request ids (trace, job, workflow) go on each record instead. Attributes from
+    OTEL_RESOURCE_ATTRIBUTES are merged in; the SDK's own identity wins on the keys it sets.
+    """
+    return Resource.create(
+        {
+            "service.name": identity.service_name,
+            "service.version": identity.service_version,
+            "deployment.environment": identity.environment,
+            "service.instance.id": identity.instance_id,
+            "host.name": identity.hostname,
+            "process.pid": identity.process_id,
+        }
+    )
+
+
 class Tracing:
     """Owns a TracerProvider for this service and creates spans that follow the SDK's context."""
 
@@ -47,10 +66,13 @@ class Tracing:
         sample_ratio: float = 1.0,
         processor: "SpanProcessor | None" = None,
         exporter: "SpanExporter | None" = None,
+        headers: Mapping[str, str] | None = None,
     ) -> "Tracing | None":
         """Build tracing, or return None when OTel is missing or nothing would receive spans.
 
-        `processor`/`exporter` let tests (or another backend) receive spans without an endpoint.
+        `processor`/`exporter` let tests (or another backend) receive spans without an endpoint. `headers` are sent
+        with every export (e.g. an Authorization header); without them the exporter reads the standard
+        OTEL_EXPORTER_OTLP_HEADERS / OTEL_EXPORTER_OTLP_TRACES_HEADERS variables.
         """
         if not OTEL_AVAILABLE:
             if endpoint:
@@ -59,17 +81,9 @@ class Tracing:
             return None
         if not (endpoint or processor or exporter):
             return None
-        resource = Resource.create(
-            {
-                "service.name": identity.service_name,
-                "service.version": identity.service_version,
-                "deployment.environment": identity.environment,
-                "service.instance.id": identity.instance_id,
-                "host.name": identity.hostname,
-                "process.pid": identity.process_id,
-            }
+        provider = TracerProvider(
+            resource=build_resource(identity), sampler=ParentBased(TraceIdRatioBased(sample_ratio))
         )
-        provider = TracerProvider(resource=resource, sampler=ParentBased(TraceIdRatioBased(sample_ratio)))
         if processor is not None:
             provider.add_span_processor(processor)
         if exporter is not None:
@@ -78,7 +92,11 @@ class Tracing:
             from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
 
             url = endpoint.rstrip("/") + "/v1/traces"
-            provider.add_span_processor(BatchSpanProcessor(OTLPSpanExporter(endpoint=url, timeout=5)))
+            provider.add_span_processor(
+                BatchSpanProcessor(
+                    OTLPSpanExporter(endpoint=url, headers=dict(headers) if headers else None, timeout=5)
+                )
+            )
         return cls(provider)
 
     def shutdown(self) -> None:

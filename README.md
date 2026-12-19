@@ -33,6 +33,8 @@ with tracker.workflow("news-video-pipeline", workflow_id="wf-123") as wf:
 | `OBSKIT_OUTBOX_PATH` | enables the durable outbox |
 | `OBSKIT_ENVIRONMENT`, `OBSKIT_SERVICE_VERSION`, `OBSKIT_INSTANCE_ID` | identity |
 | `OBSKIT_HEALTH_URL` | health route the platform should probe (sent at registration) |
+| `OBSKIT_OTLP_ENDPOINT` (or `OTEL_EXPORTER_OTLP_ENDPOINT`), `OBSKIT_OTLP_HEADERS` (or `OTEL_EXPORTER_OTLP_HEADERS`) | span/log export target and its auth headers |
+| `OBSKIT_OTLP_LOGS` (or `OTEL_LOGS_EXPORTER=otlp`) | also ship log records over OTLP |
 | `OBSKIT_FLUSH_INTERVAL_S`, `OBSKIT_MAX_BACKOFF_S`, `OBSKIT_LOG_LEVEL` | tuning |
 
 ## Claude skill for agents
@@ -57,6 +59,14 @@ pip install "svn-obskit[otel,metrics]"
 - **Tracing** (`[otel]`, `OBSKIT_OTLP_ENDPOINT=http://otel-collector:4318`): spans for requests, workflows, steps
   (one per attempt), worker jobs, outgoing calls (through `integrations.httpx`) and SQL (`integrations.sqlalchemy.instrument`).
   The trace id stored on a workflow run is the real trace id. `@span(...)` adds your own.
+- **Logs over OTLP** (`[otel]`, `OTEL_LOGS_EXPORTER=otlp` or `OBSKIT_OTLP_LOGS=true`): log records also go to
+  `<endpoint>/v1/logs`, each carrying the active trace/span ids (log ↔ trace links) and the job, workflow, step and worker ids
+  as record attributes. Only per-process values (`service.name`, `service.instance.id`, `deployment.environment`, ...) are
+  on the resource, so a log store indexes by service, instance and environment, never by request id. Off by default.
+- **Auth and the standard variables**: `OTEL_EXPORTER_OTLP_HEADERS=Authorization=Bearer%20<token>` (or `OBSKIT_OTLP_HEADERS`,
+  which wins) is sent with every span and log export. `OTEL_EXPORTER_OTLP_ENDPOINT` is used when `OBSKIT_OTLP_ENDPOINT` is
+  unset. The SDK sets `service.name` and `service.instance.id` itself (from the code and `OBSKIT_INSTANCE_ID`), so
+  `OTEL_SERVICE_NAME` does not rename it; other `OTEL_RESOURCE_ATTRIBUTES` are added.
 - **Metrics** (`[metrics]`): call `obs.mount_metrics(app)` for a Prometheus route at `/metrics`, or set
   `OBSKIT_METRICS_PORT` for processes without a web server. Covers process, HTTP, outgoing calls, database,
   exceptions, workers and workflows. Labels are bounded: only method, route template, status class, workflow name,
